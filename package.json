@@ -1,0 +1,22 @@
+{
+  "name": "runable",
+  "version": "0.1.0",
+  "private": true,
+  "description": "终端里的 LLM 对话工具，配置读取 ~/.runable/config.json",
+  "type": "module",
+  "bin": {
+    "runable": "bin/runable"
+  },
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "start": "node src/runable.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bash tests/smoke.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}

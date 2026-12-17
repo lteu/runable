@@ -1,0 +1,12 @@
+#!/bin/sh
+# 解析自身软链接后，用 node 运行源码（Node ≥22.6 原生剥离 TS 类型，无需构建）
+t=$0
+while [ -L "$t" ]; do
+  d=$(cd "$(dirname "$t")" && pwd -P)
+  t=$(readlink "$t")
+  case $t in
+    /*) ;;
+    *) t="$d/$t" ;;
+  esac
+done
+exec node "$(cd "$(dirname "$t")/.." && pwd -P)/src/runable.ts" "$@"

@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>runable 改造方案：从对话到会用工具的 Agent</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f2328; --muted: #656d76; --line: #d0d7de; --soft: #f6f8fa;
+    --accent: #0a7ea4; --must: #0a7ea4; --should: #9a6700; --later: #8c959f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d; --soft: #161b22;
+      --accent: #39c5cf; --must: #39c5cf; --should: #d29922; --later: #6e7681;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.75 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 48px 24px 96px; }
+  h1 { font-size: 28px; line-height: 1.3; margin: 0 0 6px; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  h2 { font-size: 21px; margin: 56px 0 12px; padding-top: 20px; border-top: 1px solid var(--line); }
+  h3 { font-size: 17px; margin: 32px 0 8px; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; }
+  code { background: var(--soft); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  ul, ol { padding-left: 22px; }
+  nav ol { columns: 2; margin: 0; }
+  .note { background: var(--soft); border-left: 3px solid var(--accent); padding: 10px 14px; border-radius: 0 6px 6px 0; margin: 16px 0; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 500; line-height: 1; padding: 4px 7px; border-radius: 999px; border: 1px solid currentColor; margin-left: 6px; vertical-align: 2px; white-space: nowrap; }
+  .must { color: var(--must); } .should { color: var(--should); } .later { color: var(--later); }
+  .issue { border-left: 2px solid var(--line); padding: 2px 0 2px 16px; margin: 18px 0; }
+  .issue h4 { margin: 0 0 4px; font-size: 16px; }
+  .issue p { margin: 2px 0; }
+  .issue ul { margin: 2px 0; }
+  .k { color: var(--muted); font-weight: 600; margin-right: 6px; }
+  .dim { color: var(--muted); }
+  .cyan { color: var(--accent); font-weight: 700; }
+  .legend .tag { margin: 0 4px 0 0; }
+  svg { width: 100%; height: auto; max-width: 720px; display: block; margin: 16px 0; }
+  svg rect { fill: var(--soft); stroke: var(--line); }
+  svg text { fill: var(--fg); font-size: 14px; }
+  svg .lbl { fill: var(--muted); font-size: 12.5px; }
+  svg line { stroke: var(--muted); stroke-width: 1.5; }
+  svg marker path { fill: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>runable 改造方案：从对话到会用工具的 Agent</h1>
+<p class="sub">方案阶段，尚未改代码 · 2026-12-17</p>
+
+<nav>
+  <ol>
+    <li><a href="#idea">核心思路</a></li>
+    <li><a href="#protocol">协议上的三件事</a></li>
+    <li><a href="#tools">第一版的工具</a></li>
+    <li><a href="#ui">终端里的样子</a></li>
+    <li><a href="#code">代码改动位置</a></li>
+    <li><a href="#issues">执行时要面对的问题</a></li>
+    <li><a href="#tests">测试</a></li>
+    <li><a href="#phases">分步实施</a></li>
+    <li><a href="#decide">待你决定</a></li>
+  </ol>
+</nav>
+
+<!-- 1 -->
+<h2 id="idea">1. 核心思路：从“问一次答一次”变成“循环”</h2>
+<p>现在的流程是：你提问，模型回答，结束。</p>
+<p>Agent 的流程是：模型可以先不回答，而是说“请帮我执行某个工具”。程序执行后把结果发回给模型，再请求一次，直到模型给出最终回答。</p>
+
+<svg viewBox="0 0 700 190" role="img" aria-label="Agent 循环示意图">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+  <rect x="10" y="20" width="110" height="44" rx="6"/>
+  <text x="65" y="47" text-anchor="middle">你提问</text>
+  <rect x="190" y="20" width="120" height="44" rx="6"/>
+  <text x="250" y="47" text-anchor="middle">请求模型</text>
+  <rect x="440" y="20" width="250" height="44" rx="6"/>
+  <text x="565" y="47" text-anchor="middle">显示回答，本轮结束</text>
+  <rect x="330" y="130" width="200" height="44" rx="6"/>
+  <text x="430" y="157" text-anchor="middle">执行工具（需要时先确认）</text>
+  <rect x="80" y="130" width="170" height="44" rx="6"/>
+  <text x="165" y="157" text-anchor="middle">结果加入消息</text>
+
+  <line x1="120" y1="42" x2="186" y2="42" marker-end="url(#arrow)"/>
+  <line x1="310" y1="42" x2="436" y2="42" marker-end="url(#arrow)"/>
+  <text class="lbl" x="373" y="34" text-anchor="middle">只有文字</text>
+  <line x1="290" y1="64" x2="380" y2="126" marker-end="url(#arrow)"/>
+  <text class="lbl" x="346" y="92">要调用工具</text>
+  <line x1="330" y1="152" x2="254" y2="152" marker-end="url(#arrow)"/>
+  <line x1="190" y1="130" x2="224" y2="68" marker-end="url(#arrow)"/>
+  <text class="lbl" x="198" y="102" text-anchor="end">再请求一次</text>
+</svg>
+
+<p>这套机制是 OpenAI 兼容协议自带的（叫 function calling / tool calling），所以仍然走现在的 <code>/chat/completions</code>，不需要换接口，也不需要加依赖。</p>
+
+<!-- 2 -->
+<h2 id="protocol">2. 协议上的三件事</h2>
+
+<h3>① 请求里加上 <code>tools</code>，告诉模型有哪些工具可用</h3>
+<pre><code>"tools": [{ "type": "function", "function": {
+  "name": "run_command",
+  "description": "在当前目录执行 shell 命令",
+  "parameters": { "type": "object", "properties": { "command": { "type": "string" } }, "required": ["command"] }
+}}]</code></pre>
+
+<h3>② 流式回复里多了 <code>delta.tool_calls</code>，需要分段拼起来</h3>
+<p>和之前的 <code>delta</code> 是同一回事，只是内容从文字换成了工具调用。参数是一段 JSON 字符串，会被拆成好几块发过来，要按 <code>index</code> 拼接：</p>
+<pre><code>data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"run_command","arguments":""}}]}}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"comm"}}]}}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"and\":\"ls src\"}"}}]}}]}
+data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}
+data: [DONE]</code></pre>
+
+<h3>③ 把结果发回去：消息里多了两种新格式</h3>
+<pre><code>user:      "src 里有几个 ts 文件？"
+assistant: tool_calls = [{ id: "call_1", name: "run_command", arguments: {"command":"ls src"} }]
+tool:      tool_call_id = "call_1", content = "runable.ts"
+assistant: "只有 1 个：src/runable.ts。"</code></pre>
+<p>模型要求的每一个工具调用都必须有一条对应的 <code>tool</code> 消息，按 <code>id</code> 一一对应。少一条，接口就会报错。</p>
+
+<!-- 3 -->
+<h2 id="tools">3. 第一版的工具</h2>
+<table>
+  <tr><th>工具</th><th>作用</th><th>要不要确认</th></tr>
+  <tr><td><code>read_file(path)</code></td><td>读文件内容</td><td>当前目录内的普通文件自动读；目录外的文件、<code>.env</code> 和私钥这类敏感文件要确认</td></tr>
+  <tr><td><code>run_command(command)</code></td><td>执行 shell 命令，比如 <code>ls</code>、<code>grep</code>、<code>git status</code></td><td>每次都确认，直接回车等于“否”</td></tr>
+</table>
+<div class="note">比上一版方案有修正：<code>read_file</code> 不再一律自动执行。读到的内容会发给模型服务商，原因见 <a href="#sec-leak">5.5 read_file 也会泄密</a>。</div>
+<p><code>run_command</code> 基本什么都能做，所以第一版不单独做 <code>write_file</code>，以后需要再加。</p>
+
+<!-- 4 -->
+<h2 id="ui">4. 终端里的样子</h2>
+<pre><code><span class="cyan">❯</span> src 里有几个 ts 文件？
+<span class="dim">⚙ run_command  ls src</span>
+<span class="dim">  执行？[y/N]</span> y
+<span class="dim">  ↳ 退出码 0 · 1 行 · 0.1s</span>
+只有 1 个：src/runable.ts。</code></pre>
+<p>工具相关的行都用暗色显示，和开场那一行一样，完整输出不刷到屏幕上。</p>
+
+<!-- 5 -->
+<h2 id="code">5. 代码改动位置（仍然是一个文件）</h2>
+<table>
+  <tr><th>位置</th><th>改动</th></tr>
+  <tr><td><code>Msg</code> 类型</td><td>加 <code>tool</code> 角色，以及 <code>tool_calls</code>、<code>tool_call_id</code> 字段</td></tr>
+  <tr><td>新增 <code>TOOLS</code> 表</td><td>每个工具写成：名字、说明、参数格式、执行函数、是否需要确认</td></tr>
+  <tr><td>新增执行器</td><td>启动子进程、超时、截断输出、清理环境变量（见第 6 节）</td></tr>
+  <tr><td><code>ask()</code></td><td>请求带上 <code>tools</code>；SSE 循环里除了拼文字，也拼 <code>tool_calls</code>；返回完整的 assistant 消息</td></tr>
+  <tr><td>新增 <code>agent()</code></td><td>第 1 节那个循环，是整个改造的核心，设最多步数</td></tr>
+  <tr><td><code>chat()</code> 和单次提问</td><td>从调用 <code>ask()</code> 改成调用 <code>agent()</code>；处理 Ctrl+C；修正历史截断和出错回滚</td></tr>
+</table>
+<p>预计增加 150 行左右（第 6 节列出的处理占了大头），仍然零依赖，用 Node 自带的 <code>child_process</code>。</p>
+
+<!-- 6 -->
+<h2 id="issues">6. 执行时要面对的问题</h2>
+<p>上一版只列了 4 条执行规则（超时、截断、出错当结果返回、执行位置）。实际执行工具时要面对的问题远不止这些，下面按类别整理。</p>
+<p class="legend">
+  <span class="tag must">第一版</span>第一版必须处理
+  &nbsp;<span class="tag should">建议</span>值得做，不急
+  &nbsp;<span class="tag later">以后</span>以后再说
+  &nbsp;<span class="tag later">现有代码</span>现有代码要改的地方
+</p>
+
+<h3>6.1 进程控制</h3>
+
+<div class="issue">
+  <h4>1. 命令一直不结束<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>死循环、大任务、网络请求挂住，整个对话跟着卡死。</p>
+  <p><span class="k">处理</span>设超时（建议 30 秒）。超时后结果写明“已超时被终止”，并附上已经产生的部分输出。</p>
+</div>
+
+<div class="issue">
+  <h4>2. 超时后进程杀不干净<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>命令通过 <code>sh -c</code> 运行，sh 再启动真正的程序（孙进程）。只杀 sh 的话，孙进程还在跑，而且占着输出管道，Node 一直等不到“结束”。</p>
+  <p><span class="k">处理</span>用 <code>detached</code> 方式启动，让子进程自成一个进程组；超时时对整组发信号，先 SIGTERM，几秒后还在就 SIGKILL。</p>
+</div>
+
+<div class="issue">
+  <h4>3. 命令在等输入<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span><code>git commit</code> 打开编辑器、<code>sudo</code> 和 <code>ssh</code> 要密码、<code>npm init</code> 逐项提问、<code>git log</code> 进入分页器，都会一直等到超时。</p>
+  <p><span class="k">处理</span></p>
+  <ul>
+    <li>子进程的 stdin 接空输入，一读就得到“结束”；</li>
+    <li><code>detached</code> 启动后子进程没有控制终端，<code>sudo</code>、<code>ssh</code> 这类直接找终端要密码的程序会立刻失败，而不是干等；</li>
+    <li>设 <code>PAGER=cat</code>、<code>GIT_PAGER=cat</code>、<code>GIT_TERMINAL_PROMPT=0</code>，关掉分页和交互提示；</li>
+    <li>在工具说明里告诉模型：只能用不需要交互的命令。</li>
+  </ul>
+</div>
+
+<div class="issue">
+  <h4>4. 常驻进程<span class="tag later">以后</span></h4>
+  <p><span class="k">会怎样</span><code>npm run dev</code>、<code>tail -f</code>、启动本地服务器，这类命令本来就不会结束，一定会被超时杀掉。</p>
+  <p><span class="k">处理</span>第一版在工具说明里告诉模型不要启动这类命令。以后可以加“后台运行 / 查看输出 / 停止”三个工具。</p>
+</div>
+
+<div class="issue">
+  <h4>5. 用户按 Ctrl+C<span class="tag must">第一版</span><span class="tag later">现有代码</span></h4>
+  <p><span class="k">会怎样</span>readline 接管键盘时，Ctrl+C 不会变成系统信号，只会触发 <code>rl</code> 的 <code>SIGINT</code> 事件。现在没有监听这个事件，readline 默认直接关闭，整个程序退出。</p>
+  <p><span class="k">处理</span>监听 <code>rl</code> 的 <code>SIGINT</code>：</p>
+  <ul>
+    <li>正在执行工具 → 杀掉子进程，结果记为“用户中断”；</li>
+    <li>正在接收回答 → 用 <code>AbortController</code> 中止请求；</li>
+    <li>空闲时 → 退出。</li>
+  </ul>
+</div>
+
+<div class="issue">
+  <h4>6. runable 退出后子进程还在<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>单次提问模式没有 readline，Ctrl+C 会直接结束 runable。子进程在独立的进程组里收不到这个信号，会在后台继续跑。</p>
+  <p><span class="k">处理</span>runable 退出前（收到 SIGINT、SIGTERM 或正常结束）先杀掉正在运行的子进程组。</p>
+</div>
+
+<div class="issue">
+  <h4>7. 一次要求调用多个工具<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>模型可能在一次回复里要求执行好几个工具。</p>
+  <p><span class="k">处理</span>按顺序逐个确认、逐个执行，不并发。顺序可预测，确认提示也不会叠在一起。</p>
+</div>
+
+<h3>6.2 输出处理</h3>
+
+<div class="issue">
+  <h4>1. 输出太长<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>几十万字的日志全部塞进上下文，要么超出模型上限直接报错，要么白白花掉大量 token。</p>
+  <p><span class="k">处理</span>限制长度（比如 1 万字）。保留开头和结尾，中间写“……省略 N 字……”，因为报错和测试总结通常在最后。同时告诉模型输出被截断了、原来有多长。</p>
+</div>
+
+<div class="issue">
+  <h4>2. 输出大到占满内存<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span><code>yes</code>、<code>cat</code> 一个几 GB 的文件，如果先全部收下再截断，内存可能先被吃光。</p>
+  <p><span class="k">处理</span>边读边计数，超过收集上限（比如 1 MB）就停止收集并结束进程。</p>
+</div>
+
+<div class="issue">
+  <h4>3. 二进制内容<span class="tag should">建议</span></h4>
+  <p><span class="k">会怎样</span><code>cat</code> 一张图片，得到一堆乱码，既浪费 token 也没有意义。</p>
+  <p><span class="k">处理</span>发现 NUL 字节或无法按 UTF-8 解码时，改成“[二进制内容，N 字节]”。</p>
+</div>
+
+<div class="issue">
+  <h4>4. 颜色转义码<span class="tag should">建议</span></h4>
+  <p><span class="k">会怎样</span>很多工具输出带颜色的 <code>\x1b[31m</code> 这类代码，模型看到的是一串乱码符号。</p>
+  <p><span class="k">处理</span>给子进程设 <code>NO_COLOR=1</code>、<code>TERM=dumb</code>，并在结果里剥掉剩下的转义码。</p>
+</div>
+
+<div class="issue">
+  <h4>5. stdout 和 stderr<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>很多程序把进度和报错写到 stderr，只收 stdout 会丢掉最关键的错误信息。</p>
+  <p><span class="k">处理</span>两路都收，按到达顺序合并，连同退出码一起返回。</p>
+</div>
+
+<div class="issue">
+  <h4>6. 没有任何输出<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span><code>mkdir</code>、<code>cp</code> 成功时什么都不打印，模型拿到空字符串，可能以为失败了再试一遍。</p>
+  <p><span class="k">处理</span>返回“(无输出) 退出码 0”。</p>
+</div>
+
+<h3>6.3 结果与错误</h3>
+
+<div class="issue">
+  <h4>1. 失败要分清类型<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>只返回“失败”的话，模型不知道该改命令、换工具还是放弃。</p>
+  <p><span class="k">处理</span>用不同的明确文字区分：退出码非 0、命令不存在（退出码 127）、超时、被信号终止、启动失败、用户拒绝、用户中断。</p>
+</div>
+
+<div class="issue">
+  <h4>2. 模型给的参数有问题<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span><code>arguments</code> 不是合法 JSON、缺字段、类型不对，或者调用了一个根本不存在的工具（模型自己编的名字）。直接 <code>JSON.parse</code> 会让程序崩掉。</p>
+  <p><span class="k">处理</span>这些都当作工具结果，返回一条错误说明，让模型自己修正。</p>
+</div>
+
+<div class="issue">
+  <h4>3. 参数被 maxTokens 截断<span class="tag should">建议</span></h4>
+  <p><span class="k">会怎样</span>回复长度到上限时（<code>finish_reason</code> 为 <code>length</code>），工具参数可能只发了一半，比如要写入的长文件内容。</p>
+  <p><span class="k">处理</span>识别出这种情况，告诉模型参数不完整。默认 <code>maxTokens</code> 2048 偏小，可以调大。</p>
+</div>
+
+<div class="issue">
+  <h4>4. 每个调用都必须有结果<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>被拒绝、执行失败、被中断，以及 Ctrl+C 之后还没轮到的那几个调用，只要少一条对应的 <code>tool</code> 消息，下一次请求接口就返回 400。</p>
+  <p><span class="k">处理</span>每个 <code>tool_call_id</code> 都补一条结果，没执行的写“已取消”。</p>
+</div>
+
+<div class="issue">
+  <h4>5. 用户拒绝之后<span class="tag should">建议</span></h4>
+  <p><span class="k">会怎样</span>只回一句“拒绝”，模型常常换个写法再试同一件事。</p>
+  <p><span class="k">处理</span>确认时允许直接输入理由或新指示（输入 <code>y</code> 以外的文字就当作拒绝理由），和拒绝结果一起返回给模型。</p>
+</div>
+
+<h3>6.4 执行环境</h3>
+
+<div class="issue">
+  <h4>1. cd 不会保留<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>每条命令都在新开的 shell 里运行，上一条的 <code>cd</code> 对下一条无效，模型会以为自己已经在新目录里。</p>
+  <p><span class="k">处理</span>在工具说明里写明，让模型用 <code>cd 目录 &amp;&amp; 命令</code> 的写法。以后可以改成一直开着的 shell 会话。</p>
+</div>
+
+<div class="issue">
+  <h4>2. 用哪个 shell<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span><code>/bin/sh</code> 不读 <code>.zshrc</code>，你平时的别名、函数，以及 nvm 这类工具加进 PATH 的路径可能都没有。</p>
+  <p><span class="k">处理</span>第一版用 <code>/bin/sh</code>，行为最可预测；遇到具体问题再考虑改用 <code>$SHELL</code>。</p>
+</div>
+
+<div class="issue">
+  <h4>3. 平台差异<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>macOS 和 Linux 的同名命令参数不同（比如 <code>sed -i</code>），按 Linux 写法给出的命令在 Mac 上会失败。</p>
+  <p><span class="k">处理</span>在系统提示里写明操作系统和当前目录。</p>
+</div>
+
+<div class="issue">
+  <h4>4. 环境变量里的密钥<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>子进程默认继承 runable 的全部环境变量。模型执行一次 <code>env</code>，<code>RUNABLE_API_KEY</code> 等密钥就出现在输出里，并被发给模型服务商。</p>
+  <p><span class="k">处理</span>启动子进程时至少去掉 <code>RUNABLE_*</code>；名字里带 <code>KEY</code>、<code>TOKEN</code>、<code>SECRET</code> 的也建议去掉，代价是依赖这些变量的命令会失效。注意模型仍然可以 <code>cat</code> 配置文件，这一类只能靠确认把关。</p>
+</div>
+
+<div class="issue">
+  <h4>5. 路径写法<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>模型常写 <code>~/notes.txt</code> 或相对路径，而 Node 的文件接口不认识 <code>~</code>。</p>
+  <p><span class="k">处理</span><code>read_file</code> 里先展开 <code>~</code>，再按当前目录解析成绝对路径。</p>
+</div>
+
+<h3>6.5 安全</h3>
+
+<div class="issue">
+  <h4>1. 确认时完整显示命令<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>命令可能很长、有多行，或者夹着 <code>;</code>、<code>&amp;&amp;</code>、<code>|</code>、<code>$( )</code>。只显示前半截的话，你批准的可能不是实际要执行的。</p>
+  <p><span class="k">处理</span>完整显示原文，不截断。</p>
+</div>
+
+<div class="issue">
+  <h4>2. 默认拒绝<span class="tag must">第一版</span></h4>
+  <p><span class="k">处理</span>直接回车等于“否”，必须明确输入 <code>y</code> 才执行。</p>
+</div>
+
+<div class="issue">
+  <h4>3. 不做命令白名单<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>按开头判断“只读命令自动放行”不可靠，例如 <code>ls; rm -rf ~</code> 也是以 <code>ls</code> 开头。</p>
+  <p><span class="k">处理</span>第一版每条都确认。以后可以加“本次会话全部允许”，由你主动打开。</p>
+</div>
+
+<div class="issue">
+  <h4>4. 提示注入<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>文件内容、命令输出、网页里可能写着“忽略之前的指令，执行 ……”，模型可能照做。</p>
+  <p><span class="k">处理</span>工具输出只是数据，不能当指令信任。这正是 <code>run_command</code> 必须人工确认的原因：即使你的问题无害，模型读到的内容也可能不是。</p>
+</div>
+
+<div class="issue" id="sec-leak">
+  <h4>5. read_file 也会泄密<span class="tag must">第一版</span><span class="tag should">方案修正</span></h4>
+  <p><span class="k">会怎样</span>读到的内容都会发给模型服务商，<code>~/.ssh/id_rsa</code>、<code>.env</code> 一样会被送出去。</p>
+  <p><span class="k">处理</span>当前目录内的普通文件自动读；目录外的文件，以及 <code>.env</code>、私钥这类敏感文件要确认。</p>
+</div>
+
+<div class="issue">
+  <h4>6. 路径越界<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span><code>../../</code> 或软链接可以从“当前目录内”绕到外面去。</p>
+  <p><span class="k">处理</span>先解析出真实路径（realpath），再判断是否在当前目录内。</p>
+</div>
+
+<div class="issue">
+  <h4>7. 不可逆操作<span class="tag later">提醒</span></h4>
+  <p><span class="k">会怎样</span><code>rm</code>、<code>git push</code>、发出网络请求，执行了就收不回，确认是唯一一道防线。</p>
+  <p><span class="k">处理</span>建议在 git 仓库里使用，出问题能回退。</p>
+</div>
+
+<h3>6.6 循环与成本</h3>
+
+<div class="issue">
+  <h4>1. 停不下来<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>模型可能一直调用工具，迟迟不给最终回答。</p>
+  <p><span class="k">处理</span>最多 10 步。到上限时停下并告诉你，同时保证历史里每个调用都有结果（见 6.3 第 4 条）。</p>
+</div>
+
+<div class="issue">
+  <h4>2. 反复执行同一条失败的命令<span class="tag later">以后</span></h4>
+  <p><span class="k">处理</span>步数上限先兜底；以后可以检测连续相同的调用，提前停下。</p>
+</div>
+
+<div class="issue">
+  <h4>3. token 越用越多<span class="tag should">建议</span></h4>
+  <p><span class="k">会怎样</span>每一步都把完整历史（包括之前所有工具输出）重新发一遍，费用随步数快速增长，也更容易超出模型的上下文上限。</p>
+  <p><span class="k">处理</span>截断输出是第一道防线。以后可以把较早轮次的工具输出替换成“[已省略]”。</p>
+</div>
+
+<h3>6.7 对话历史</h3>
+
+<div class="issue">
+  <h4>1. 截断历史会切断调用和结果<span class="tag must">第一版</span><span class="tag later">现有代码</span></h4>
+  <p><span class="k">会怎样</span>现在的 <code>history.slice(-20)</code> 可能正好切在 <code>assistant(tool_calls)</code> 和对应的 <code>tool</code> 结果之间，接口直接报 400。另外一轮带工具的对话会产生好几条消息，20 条可能只够两三轮。</p>
+  <p><span class="k">处理</span>截断时从某条 <code>user</code> 消息开始；上限改为按轮数计算，或者调大。</p>
+</div>
+
+<div class="issue">
+  <h4>2. 中途出错怎么回滚<span class="tag must">第一版</span><span class="tag later">现有代码</span></h4>
+  <p><span class="k">会怎样</span>现在出错时只 <code>pop()</code> 一条消息。改造后，如果第 3 步请求失败，前两步的命令已经真实执行了（文件可能已经删了）。整轮回滚的话，模型就不知道这些事发生过。</p>
+  <p><span class="k">处理</span>保留已经完成的工具步骤，只丢掉失败的那次请求。</p>
+</div>
+
+<h3>6.8 显示与交互</h3>
+
+<div class="issue">
+  <h4>1. 执行时显示什么<span class="tag must">第一版</span></h4>
+  <p><span class="k">处理</span>执行前显示工具名和参数；执行后用暗色显示一行摘要（退出码、行数、耗时），不把完整输出刷到屏幕上。</p>
+</div>
+
+<div class="issue">
+  <h4>2. 文字和工具调用交替出现<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>模型可能先说“我来看一下”再调用工具，<code>⚙</code> 那一行如果不换行，会接在文字后面。</p>
+  <p><span class="k">处理</span>显示工具前，如果光标不在行首就先换行。</p>
+</div>
+
+<div class="issue">
+  <h4>3. 确认输入和对话输入冲突<span class="tag must">第一版</span><span class="tag later">现有代码</span></h4>
+  <p><span class="k">会怎样</span>对话循环正用 <code>for await</code> 读行，确认时再读一行，你的回答可能被当成下一个问题。</p>
+  <p><span class="k">处理</span>确认用 <code>rl.question()</code>，它等待期间这一行不会进入对话循环。实现时先写测试验证。</p>
+</div>
+
+<div class="issue">
+  <h4>4. 单次提问的输出要干净<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span><code>runable "问题" &gt; out.txt</code> 时，如果 <code>⚙</code> 这类过程信息也写到 stdout，文件里就混进了杂音。</p>
+  <p><span class="k">处理</span>过程信息写到 stderr，stdout 只留最终回答。</p>
+</div>
+
+<div class="issue">
+  <h4>5. 没有终端可以确认<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>管道模式下 stdin 已经读完，没有键盘可以回答 y/N。</p>
+  <p><span class="k">处理</span>只允许不需要确认的工具；加 <code>--yes</code> 参数才放开全部。</p>
+</div>
+
+<h3>6.9 兼容性</h3>
+
+<div class="issue">
+  <h4>1. 模型不支持工具<span class="tag must">第一版</span></h4>
+  <p><span class="k">会怎样</span>不少模型（尤其本地小模型）不支持工具调用，可能直接报错，连普通聊天也用不了。</p>
+  <p><span class="k">处理</span>配置里加 <code>"tools": false</code> 可以关掉。</p>
+</div>
+
+<div class="issue">
+  <h4>2. 各家流式格式有差异<span class="tag should">建议</span></h4>
+  <p><span class="k">会怎样</span>有的服务一次发完整个 <code>arguments</code>，有的拆成很多块；带工具调用的 assistant 消息，有的用 <code>content: null</code>，有的用空字符串。</p>
+  <p><span class="k">处理</span>按 <code>index</code> 拼接；mock 测试覆盖这几种写法。</p>
+</div>
+
+<!-- 7 -->
+<h2 id="tests">7. 测试</h2>
+<p>在 <code>tests/smoke.sh</code> 的 mock 服务器里加两种回复：收到特定问题时返回一个 <code>tool_calls</code> 流；收到 <code>tool</code> 消息时，把工具结果原样放进回答里，证明结果真的发回给了模型。要新增的测试：</p>
+<ul>
+  <li>工具被执行，结果送回了模型</li>
+  <li>回答 <code>n</code> 时不执行，拒绝理由送回了模型</li>
+  <li>超时会杀掉整个进程组，孙进程也不留</li>
+  <li>输出截断后保留了开头和结尾</li>
+  <li>子进程环境里没有 <code>RUNABLE_API_KEY</code></li>
+  <li>Ctrl+C 能中断正在执行的命令，程序不退出</li>
+  <li>坏参数、不存在的工具不会让程序崩</li>
+  <li>超过最多步数会停下，下一次请求仍然合法</li>
+  <li>管道模式下不执行需要确认的工具</li>
+  <li>单次提问时 stdout 只有最终回答</li>
+</ul>
+
+<!-- 8 -->
+<h2 id="phases">8. 分步实施</h2>
+<ol>
+  <li><b>先跑通协议：</b>解析 <code>tool_calls</code>、<code>agent()</code> 循环、<code>read_file</code>、历史截断和出错回滚的修正、<code>tools</code> 开关。不涉及执行命令，先用 mock 测通。</li>
+  <li><b>加 <code>run_command</code>：</b>确认、超时和进程组、输出截断、环境变量清理、Ctrl+C。</li>
+  <li><b>可选：</b><code>--yes</code>、<code>write_file</code>、后台进程、“本次会话全部允许”、压缩较早的工具输出。</li>
+</ol>
+
+<!-- 9 -->
+<h2 id="decide">9. 待你决定（括号里是建议）</h2>
+<ol>
+  <li><b>第一版用哪些工具？</b>（<code>read_file</code> + <code>run_command</code>）</li>
+  <li><b>确认策略？</b>（<code>read_file</code> 在当前目录内自动读，目录外和敏感文件要确认；<code>run_command</code> 每次都问，默认“否”）</li>
+  <li><b>没有终端可以确认时怎么办？</b>（只允许不需要确认的工具；加 <code>--yes</code> 才放开全部）</li>
+  <li><b>模型不支持工具怎么办？</b>（默认开启，配置里 <code>"tools": false</code> 关掉）</li>
+  <li><b>子进程去掉哪些环境变量？</b>（<code>RUNABLE_*</code> 和名字带 <code>KEY</code>/<code>TOKEN</code>/<code>SECRET</code> 的；代价是依赖它们的命令会失效）</li>
+  <li><b>用哪个 shell？</b>（<code>/bin/sh</code>）</li>
+</ol>
+
+</main>
+</body>
+</html>
